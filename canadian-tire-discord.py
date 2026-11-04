@@ -7,7 +7,6 @@ import shutil
 import sys
 import tempfile
 import time
-import traceback
 from dotenv import load_dotenv
 import psycopg2
 
@@ -39,7 +38,7 @@ def save_to_postgres(product_label, product_sku, results):
             user=os.getenv("DB_USER", "openclaw"),
             password=os.getenv("DB_PASSWORD", "openclaw"),
             host=os.getenv("DB_HOST", "localhost"), 
-            port=os.getenv("DB_PORT", "6543")
+            port=int(os.getenv("DB_PORT", "6543"))
         )
         cur = conn.cursor()
 
@@ -59,186 +58,79 @@ def save_to_postgres(product_label, product_sku, results):
         print(f"Successfully wrote inventory for {product_label} to PostgreSQL.")
     except Exception as e:
         print(f"Database insertion error for {product_label}: {e}")
-        traceback.print_exc()
 
 def dismiss_any_popup(page):
-    """Aggressively clears modals, sign-in prompts, newsletters, and restores pointer/scroll access."""
+    """Aggressively clears modals, removes leftover DOM nodes, and restores pointer/scroll access."""
     selectors = [
-        "div[class*='sign-in'] button[aria-label*='Close']",
-        "div[class*='modal'] button[aria-label*='Close']",
-        "button.modal-close-button",
         "div.abtest-freeshipping_modal button:has-text('Continue Shopping')",
         "div[class*='freeshipping'] button:has-text('Continue Shopping')",
         "button:has-text('Continue Shopping')",
-        "button:has-text('No thanks')",
-        "button:has-text('Maybe later')",
     ]
     for sel in selectors:
         try:
             el = page.locator(sel).first
             if el.count() > 0 and el.is_visible():
-                el.click(force=True, timeout=1200)
-                page.wait_for_timeout(300)
-        except Exception:
+                el.click(force=True, timeout=2000)
+                page.wait_for_timeout(500)
+        except:
             pass
 
+    # Wipe lingering A/B test overlays, backdrops, and pointer traps
     try:
         page.evaluate("""() => {
-            document.querySelectorAll('div[class*="sign-in"], div[class*="modal"], div.abtest-freeshipping_modal, div[class*="freeshipping"], div.modal-backdrop, div.overlay').forEach(el => el.remove());
+            document.querySelectorAll('div.abtest-freeshipping_modal, div[class*="freeshipping"], div.modal-backdrop, div.overlay').forEach(el => el.remove());
             document.body.style.overflow = 'auto';
             document.body.style.pointerEvents = 'auto';
             document.documentElement.style.overflow = 'auto';
         }""")
-    except Exception as e:
-        print(f"Popup cleanup evaluation error: {e}")
+    except:
+        pass
 
 def search_and_navigate_to_product(page, sku):
-    """
-    Inputs the SKU, triggers search submission, and verifies page navigation.
-    """
-    homepage_url = "https://www.canadiantire.ca"
+    """Dismisses any blocking popups first, then uses the header search bar to find the SKU."""
+    try:
+        dismiss_any_popup(page)
 
-    for attempt in range(1, 4):
-        try:
-            dismiss_any_popup(page)
-            print(f"Search attempt {attempt} for SKU {sku}...")
-
-            result = page.evaluate("""(skuVal) => {
-                function findSearchInput() {
-                    const searchHosts = document.querySelectorAll('nl-search-bar, div[class*="search-bar"], header, form');
-                    for (let host of searchHosts) {
-                        if (host.shadowRoot) {
-                            const inp = host.shadowRoot.querySelector('input[type="search"], input[type="text"]');
-                            if (inp) return inp;
-                        }
-                    }
-                    return document.querySelector('header input[type="search"], header input[type="text"], input[id*="search"], input[name*="search"], input[placeholder*="Search"]');
-                }
-
-                const input = findSearchInput();
-                if (!input) return { status: false, reason: "Search input element not found in DOM or Shadow DOM" };
-
-                input.focus();
-                input.value = '';
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-                
-                input.value = skuVal;
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-                input.dispatchEvent(new Event('change', { bubbles: true }));
-
-                const searchBtn = document.querySelector('button[type="submit"], button[aria-label*="Search"], .search-button, nl-search-bar button');
-                if (searchBtn) {
-                    searchBtn.click();
-                    return { status: true, method: "button.click" };
-                }
-
-                const form = input.closest('form');
-                if (form) {
-                    form.submit();
-                    return { status: true, method: "form.submit" };
-                }
-
-                return { status: true, method: "input_only" };
-            }""", sku)
-
-            page.wait_for_timeout(500)
-            page.keyboard.press("Enter")
-
-            page.wait_for_timeout(4000)
-            dismiss_any_popup(page)
-
-            current_url = page.url.lower()
-            if ("search" in current_url or "pdp" in current_url or sku in current_url) and current_url.rstrip('/') != homepage_url:
-                print(f"Successfully navigated to product page for SKU {sku}: {page.url}")
-                page.wait_for_timeout(2500)
-                return True
-
-            print(f"Attempt {attempt} did not navigate (URL: {page.url}). Retrying...")
-            page.goto(f"{homepage_url}/en.html", wait_until="domcontentloaded", timeout=20000)
-            page.wait_for_timeout(2500)
-
-        except Exception as e:
-            print(f"Search attempt {attempt} failed with exception for SKU {sku}: {e}")
-            page.wait_for_timeout(2000)
-
-    print(f"Failed to navigate to product page for SKU {sku} after 3 attempts.")
-    return False
+        search_input = page.locator("input[type='search'], input[placeholder*='Search']").first
+        search_input.wait_for(state="visible", timeout=10000)
+        
+        search_input.click(force=True)
+        search_input.fill("")
+        page.keyboard.type(sku, delay=50)
+        page.wait_for_timeout(1000)
+        
+        page.keyboard.press("Enter")
+        page.wait_for_timeout(4000)
+        
+        # Post-search cleanup in case A/B modal triggered late on search results page
+        dismiss_any_popup(page)
+        return True
+    except Exception as e:
+        print(f"Search navigation error for SKU {sku}: {e}")
+        return False
 
 def open_retail_store_selector(page):
-    """
-    Ensures lazy-loaded inventory components render by scrolling, clearing overlays, 
-    and recursively searching both standard DOM and Shadow DOM trees for store triggers.
-    """
+    page.wait_for_timeout(2000)
     for attempt in range(1, 4):
         try:
-            dismiss_any_popup(page)
+            if attempt > 1:
+                page.evaluate("document.body.style.pointerEvents = 'auto';")
+                dismiss_any_popup(page)
 
-            # Trigger IntersectionObserver / lazy hydration by scrolling down
-            page.evaluate("window.scrollTo(0, 350);")
-            page.wait_for_timeout(1000)
-
-            # Deep JS click handler that searches across standard and Shadow DOM nodes
-            clicked = page.evaluate("""() => {
-                function searchAndClick(root) {
-                    if (!root) return false;
-                    
-                    // Look for buttons, links, or custom store trigger components
-                    const candidates = Array.from(root.querySelectorAll('button, a, span, [role="button"], [class*="store"]'));
-                    for (let el of candidates) {
-                        const txt = (el.innerText || el.textContent || '').toLowerCase();
-                        if (txt.includes('check other stores') || 
-                            txt.includes('check store inventory') || 
-                            txt.includes('change store') || 
-                            txt.includes('select store')) {
-                            
-                            el.scrollIntoView({ block: 'center' });
-                            el.click();
-                            return true;
-                        }
-                    }
-
-                    // Recursively walk Shadow Roots
-                    const allElements = Array.from(root.querySelectorAll('*'));
-                    for (let el of allElements) {
-                        if (el.shadowRoot) {
-                            if (searchAndClick(el.shadowRoot)) return true;
-                        }
-                    }
-                    return false;
-                }
-                return searchAndClick(document);
-            }""")
-
-            if clicked:
-                try:
-                    page.wait_for_selector("div.nl-overlay div[role='dialog'] input[type='text']", timeout=8000)
-                    return True
-                except:
-                    print(f"Store selector clicked on attempt {attempt}, but modal input did not appear in time.")
-
-            # Fallback to Playwright native locator strategy
-            possible_selectors = [
-                "text=Check other stores",
-                "button:has-text('Check other stores')",
-                "a:has-text('Check other stores')",
-                "text=Check store inventory",
-                "text=Change Store",
-                "[data-testid*='store-selector']"
-            ]
-            for sel in possible_selectors:
-                loc = page.locator(sel)
-                if loc.count() > 0 and loc.last.is_visible():
-                    loc.last.click(force=True)
-                    page.wait_for_selector("div.nl-overlay div[role='dialog'] input[type='text']", timeout=8000)
-                    return True
-
-            page.wait_for_timeout(1500)
-
-        except Exception as e:
-            print(f"Store selector attempt {attempt} failed: {e}")
-            page.wait_for_timeout(1000)
-
-    print("Failed to open retail store selector after 3 attempts.")
+            links = page.locator("text=Check other stores")
+            count = links.count()
+            if count == 0:
+                page.wait_for_timeout(1500)
+                continue
+            link = links.nth(count - 1)
+            link.scroll_into_view_if_needed()
+            link.wait_for(state="visible")
+            page.wait_for_timeout(800)
+            link.click(force=True)
+            page.wait_for_selector("div.nl-overlay div[role='dialog'] input[type='text']", timeout=8000)
+            return True
+        except Exception:
+            page.wait_for_timeout(500)
     return False
 
 def search_and_scrape_first_card(page, search_text, match_name):
@@ -247,8 +139,7 @@ def search_and_scrape_first_card(page, search_text, match_name):
         container = page.locator("div.nl-overlay div[role='dialog'] .nl-textinput").first
         container.wait_for(state="visible", timeout=5000)
         page.wait_for_timeout(300)
-    except Exception as e:
-        print(f"Modal container not visible for {match_name}: {e}")
+    except Exception:
         return match_name, -1
 
     search = page.locator("div.nl-overlay div[role='dialog'] input[type='text']").first
@@ -266,19 +157,16 @@ def search_and_scrape_first_card(page, search_text, match_name):
             page.wait_for_timeout(1200)
             suggestion_clicked = True
             break
-        except Exception as e:
-            print(f"Suggestion click attempt {attempt} failed for {match_name}: {e}")
+        except Exception:
             page.wait_for_timeout(400)
 
     if not suggestion_clicked:
-        print(f"Could not click suggestion for store: {match_name}")
         return match_name, -1
 
     clean_key = match_name.split(",")[0].strip().lower()
     try:
         page.locator(f"div.nl-overlay div[role='dialog'] li:has(h3:has-text('{clean_key}'))").first.wait_for(state="visible", timeout=5000)
-    except Exception as e:
-        print(f"Store card matching '{clean_key}' did not appear: {e}")
+    except Exception:
         return match_name, -1
 
     cards = page.locator("div.nl-overlay div[role='dialog'] li:has(h3)")
@@ -331,13 +219,6 @@ def main():
             url = "https://www.canadiantire.ca"
             
             page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            print("Waiting for initial page scripts and search component to stabilize...")
-            
-            try:
-                page.wait_for_selector("header, nl-search-bar, input[type='search']", timeout=15000)
-            except:
-                pass
-            page.wait_for_timeout(4000)
 
             for product in PRODUCTS:
                 label = product["label"]
@@ -348,9 +229,7 @@ def main():
                 print(f"==============================")
 
                 if not search_and_navigate_to_product(page, sku):
-                    print(f"Navigation failed for SKU {sku}. Resetting to homepage.")
                     page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                    page.wait_for_timeout(3000)
                     continue
                     
                 results = {}
@@ -376,23 +255,19 @@ def main():
                         if close_btn.count() > 0:
                             close_btn.click(force=True)
                             page.wait_for_timeout(500)
-                    except Exception as e:
-                        print(f"Warning: Could not close store modal: {e}")
+                    except:
+                        pass
 
                 save_to_postgres(product_label=label, product_sku=sku, results=results)
                 
                 page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 page.wait_for_timeout(2000)
-                dismiss_any_popup(page)
 
                 sleep_duration = random.uniform(15.0, 30.0)
                 print(f"\nSleeping for {sleep_duration:.1f} seconds...")
                 time.sleep(sleep_duration)
 
             context.close()
-    except Exception as e:
-        print(f"Fatal error in main execution loop: {e}")
-        traceback.print_exc()
     finally:
         shutil.rmtree(user_data_dir, ignore_errors=True)
         print("Cleaned up profile directory.")
