@@ -29,5 +29,5 @@ set storeName=!STORE%choice%!
 echo Selected SKU: !skuName!
 echo Selected Store: !storeName!
 
-docker exec -i openclaw_postgres psql -U openclaw -d openclaw -c "select * from canadian_tire_inventory where product_sku = '!skuName!' and store_name ilike '%%!storeName!%%' order by recorded_at desc;"
+docker exec -i openclaw_postgres psql -U openclaw -d openclaw -c "select * from canadian_tire_inventory where product_sku = '!skuName!' and store_name ilike '%%!storeName!%%' order by recorded_at desc LIMIT 20;"
 endlocal

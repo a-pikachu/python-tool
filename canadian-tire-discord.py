@@ -17,10 +17,26 @@ load_dotenv(env_path)
 sys.stdout.reconfigure(encoding='utf-8')
 
 PRODUCTS = [
-    {"label": "Car Culture", "sku": "0508182"},
-    {"label": "Pop Culture", "sku": "1504099"},
-    {"label": "F1", "sku": "1504098"},
-    {"label": "Team Transport", "sku": "0508495"},
+    {
+        "label": "Car Culture",
+        "sku": "0508182",
+        "url": "https://www.canadiantire.ca/en/pdp/hot-wheels-car-culture-1-64-die-cast-metal-collectible-toy-vehicle-assorted-ages-3-0508182p.html",
+    },
+    {
+        "label": "Pop Culture",
+        "sku": "1504099",
+        "url": "https://www.canadiantire.ca/en/pdp/hot-wheels-team-transport-truck-race-car-assorted-age-3-0508495p.html",
+    },
+    {
+        "label": "F1",
+        "sku": "1504098",
+        "url": "https://www.canadiantire.ca/en/pdp/hot-wheels-premium-formula-1-race-figure-assorted-1504098p.html",
+    },
+    {
+        "label": "Team Transport",
+        "sku": "0508495",
+        "url": "https://www.canadiantire.ca/en/pdp/hot-wheels-team-transport-truck-race-car-assorted-age-3-0508495p.html",
+    },
 ]
 
 STORES = {
@@ -75,7 +91,6 @@ def dismiss_any_popup(page):
         except:
             pass
 
-    # Wipe lingering A/B test overlays, backdrops, and pointer traps
     try:
         page.evaluate("""() => {
             document.querySelectorAll('div.abtest-freeshipping_modal, div[class*="freeshipping"], div.modal-backdrop, div.overlay').forEach(el => el.remove());
@@ -86,27 +101,15 @@ def dismiss_any_popup(page):
     except:
         pass
 
-def search_and_navigate_to_product(page, sku):
-    """Dismisses any blocking popups first, then uses the header search bar to find the SKU."""
+def navigate_to_product_url(page, product_url):
+    """Navigates directly to the product page URL and dismisses any blocking popups."""
     try:
-        dismiss_any_popup(page)
-
-        search_input = page.locator("input[type='search'], input[placeholder*='Search']").first
-        search_input.wait_for(state="visible", timeout=10000)
-        
-        search_input.click(force=True)
-        search_input.fill("")
-        page.keyboard.type(sku, delay=50)
-        page.wait_for_timeout(1000)
-        
-        page.keyboard.press("Enter")
-        page.wait_for_timeout(4000)
-        
-        # Post-search cleanup in case A/B modal triggered late on search results page
+        page.goto(product_url, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(3000)
         dismiss_any_popup(page)
         return True
     except Exception as e:
-        print(f"Search navigation error for SKU {sku}: {e}")
+        print(f"Direct navigation error for URL {product_url}: {e}")
         return False
 
 def open_retail_store_selector(page):
@@ -216,20 +219,17 @@ def main():
             
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             page = context.new_page()
-            url = "https://www.canadiantire.ca"
-            
-            page.goto(url, wait_until="domcontentloaded", timeout=60000)
 
             for product in PRODUCTS:
                 label = product["label"]
                 sku = product["sku"]
+                product_url = product["url"]
 
                 print(f"\n==============================")
-                print(f"Searching product: {label} (SKU: {sku})")
+                print(f"Navigating to product: {label} (SKU: {sku})")
                 print(f"==============================")
 
-                if not search_and_navigate_to_product(page, sku):
-                    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                if not navigate_to_product_url(page, product_url):
                     continue
                     
                 results = {}
@@ -259,9 +259,6 @@ def main():
                         pass
 
                 save_to_postgres(product_label=label, product_sku=sku, results=results)
-                
-                page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                page.wait_for_timeout(2000)
 
                 sleep_duration = random.uniform(15.0, 30.0)
                 print(f"\nSleeping for {sleep_duration:.1f} seconds...")
@@ -274,4 +271,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
