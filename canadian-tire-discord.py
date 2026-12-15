@@ -25,7 +25,7 @@ PRODUCTS = [
     {
         "label": "Pop Culture",
         "sku": "1504099",
-        "url": "https://www.canadiantire.ca/en/pdp/hot-wheels-team-transport-truck-race-car-assorted-age-3-0508495p.html",
+        "url": "https://www.canadiantire.ca/en/pdp/hot-wheels-pop-culture-toy-car-assorted-1504099p.html",
     },
     {
         "label": "F1",
